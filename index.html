@@ -148,7 +148,8 @@ main{max-width:560px;margin:0 auto;padding:2px 14px 48px}
 .news .secondary{display:block;width:100%;margin-top:10px;padding:14px;border-radius:14px;background:var(--chip);color:var(--accent);font-weight:600;font-size:16px}
 .tip{display:flex;gap:12px;align-items:flex-start;background:var(--card);border-radius:14px;padding:12px 14px;margin:8px 0}
 .tip .ico{font-size:22px;line-height:1.25;width:28px;text-align:center;flex:none}
-.tip b{display:block;font-size:15.5px}
+.tip > div > b{display:block;font-size:15.5px}
+.tip span b{color:var(--text)}
 .tip span{color:var(--muted);font-size:14.5px}
 .welcome-icon{width:88px;height:88px;border-radius:22px;margin:26px auto 4px;display:block;box-shadow:0 6px 20px rgba(0,0,0,.18)}
 .news h3{margin:18px 4px 4px;font-size:17px}
@@ -192,6 +193,16 @@ dialog::backdrop{background:rgba(0,0,0,.42)}
 .field.col{flex-direction:column;align-items:stretch;gap:8px;padding:10px 14px}
 .inline{display:flex;align-items:center;gap:6px}
 .clear{width:30px;height:30px;border-radius:50%;background:var(--chip);color:var(--muted);font-size:14px}
+/* iPhone shows an empty time box with no text, so it shrinks to a tiny pill you can't tap: give it a real size */
+.field input[type=time],.field input[type=date]{min-width:118px;min-height:38px}
+.tw{position:relative;display:inline-block;flex:none}
+.field .tw input{width:132px;max-width:none;min-height:42px;text-align:center}
+.tw input::-webkit-date-and-time-value{text-align:center}
+.tw::after{content:'Tap to set';position:absolute;inset:0;display:none;align-items:center;justify-content:center;border-radius:9px;
+  background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--card);border:1.5px dashed var(--accent);color:var(--accent);font-weight:650;font-size:15.5px;pointer-events:none}
+.tw.unset::after{display:flex}
+.edit-hint{margin:0 2px 12px;padding:11px 14px;border-radius:14px;background:var(--bad-soft);color:var(--text);font-size:14.5px;line-height:1.45}
+.edit-hint b{color:var(--bad)}
 .seg{display:flex;background:var(--chip);border-radius:10px;padding:3px;gap:3px}
 .seg button{flex:1;padding:8px 4px;border-radius:8px;font-size:15px;font-weight:600;color:var(--muted)}
 .seg button[aria-pressed=true]{background:var(--seg-on);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.14)}
@@ -303,6 +314,7 @@ body.simple .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
       <h2 id="editTitle">Edit day</h2>
       <button type="submit" class="done">Save</button>
     </div>
+    <p class="edit-hint" id="editHint" hidden></p>
     <div class="group">
       <label class="field"><span>Date</span><input type="date" name="date" required></label>
       <div class="field col"><span>Day type</span>
@@ -312,9 +324,9 @@ body.simple .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
           <button type="button" data-type="leave">Holiday</button>
         </div>
       </div>
-      <label class="field" data-times><span>Check-in</span><input type="time" name="in"></label>
+      <label class="field" data-times><span>Check-in</span><span class="tw"><input type="time" name="in"></span></label>
       <div class="field" data-times><span>Check-out</span>
-        <span class="inline"><input type="time" name="out" aria-label="Check-out"><button type="button" class="clear" id="btnClearOut" aria-label="Clear check-out">✕</button></span>
+        <span class="inline"><span class="tw"><input type="time" name="out" aria-label="Check-out"></span><button type="button" class="clear" id="btnClearOut" aria-label="Clear check-out">✕</button></span>
       </div>
     </div>
     <p class="group-note" id="typeNote"></p>
@@ -464,10 +476,12 @@ const DEFAULTS = {
   remindAt: 690,      // reminder time (11:30)
   layout: 'simple',   // 'simple' (ring + one big button + tabs, default) or 'classic' (everything on one page)
   seenNews: 0,        // last "What's new" shown
-  setupDone: false    // first-time setup guide finished or skipped
+  setupDone: false,   // first-time setup guide finished or skipped
+  guideSeen: 0        // last version of the step-by-step guide finished or skipped
 };
 const NEWS_ID = 2;    // bump to show the "What's new" sheet again after an update
-const APP_VERSION = 7; // shown in Settings; keep in step with CACHE in sw.js
+const GUIDE_ID = 1;   // bump to open the step-by-step guide once more for everyone when the app starts
+const APP_VERSION = 8; // shown in Settings; keep in step with CACHE in sw.js
 const SHORTCUT_NAME = 'Hours Check-in';
 const SHORTCUT_FILE = 'hours-checkin.txt';
 function load() {
@@ -485,7 +499,6 @@ function load() {
   } catch (e) {}
   return { settings: { ...DEFAULTS }, days: {} };
 }
-const firstRun = !localStorage.getItem(KEY); // nothing saved yet on this device → show the setup guide
 let state = load();
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -1091,8 +1104,21 @@ function openEditor(k) {
   form.out.value = rec.out || '';
   $('#btnDelete').hidden = !editingKey;
   setType(typeOf(rec));
+  // say what's missing when opened from the red banner / a red row
+  const hint = $('#editHint'), past = date < tk;
+  hint.hidden = true;
+  if (k && past && !state.days[k] && !isWeekend(k)) {
+    hint.innerHTML = `<b>No times saved for this day.</b> Tap <b>Check-in</b> and <b>Check-out</b> and enter your fingerprint times. Didn't attend? Choose <b>Holiday</b> or <b>Half day</b> above.`;
+    hint.hidden = false;
+  } else if (k && past && rec.in && !rec.out && typeOf(rec) === 'work') {
+    hint.innerHTML = `<b>No check-out on this day.</b> Tap <b>Check-out</b> and enter the time of your fingerprint, then tap Save.`;
+    hint.hidden = false;
+  }
+  markEmpty();
   dlgEdit.showModal();
 }
+// "Tap to set" on empty time boxes
+function markEmpty() { form.querySelectorAll('.tw').forEach(w => w.classList.toggle('unset', !w.querySelector('input').value)); }
 
 function readForm() {
   const date = form.date.value, inT = form.in.value, outT = form.out.value, t = editType;
@@ -1134,8 +1160,16 @@ function updatePreview() {
 }
 
 $('#typeSeg').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (b) setType(b.dataset.type); });
-form.addEventListener('input', updatePreview);
-$('#btnClearOut').addEventListener('click', () => { form.out.value = ''; updatePreview(); });
+form.addEventListener('input', () => { markEmpty(); updatePreview(); });
+form.addEventListener('change', () => { markEmpty(); updatePreview(); }); // iPhone reports the picked time on change
+// tapping anywhere on a Check-in / Check-out row opens its time picker
+form.querySelectorAll('.field[data-times]').forEach(row => row.addEventListener('click', e => {
+  if (e.target.closest('input,button')) return;
+  const inp = row.querySelector('input');
+  e.preventDefault();
+  try { inp.showPicker(); } catch (err) { inp.focus(); }
+}));
+$('#btnClearOut').addEventListener('click', () => { form.out.value = ''; markEmpty(); updatePreview(); });
 form.addEventListener('submit', e => {
   e.preventDefault();
   const { date, rec, err } = readForm();
@@ -1390,9 +1424,15 @@ function setupSteps() {
       ${tip('👆', 'Arrive: do the fingerprint, then tap “Check in”', 'The big button shows the time it counts, e.g. 9:37 → 9:45.')}
       ${tip('🕓', 'Watch the ring', `It fills up toward ${fmtDur(st.target)}. The two boxes under the button tell you when you reach the ${fmtDur(st.minimum)} minimum and the full day.`)}
       ${tip('👋', 'Leave: do the fingerprint, then tap “Check out”', 'Your day, week and period update right away.')}
-      ${tip('✏️', 'Forgot to tap?', 'Open the <b>Days</b> tab at the bottom (or tap “Enter a different time”) and type the times.')}
-      ${tip('🏖️', 'Day off?', 'Tap <b>Holiday</b> or <b>Half day</b> under the Check in button.')}
-      ${tip('⚠️', 'Red banner = missing day', 'A day you should have attended counts as 0h until you add it. Tap it to fix.')}`
+      ${tip('🏖️', 'Day off?', 'Tap <b>Holiday</b> or <b>Half day</b> under the Check in button.')}`
+  }, {
+    html: () => `<div class="title">Forgot to tap, or missed a day?</div>
+      <p class="lead">You can always add or fix the times later.</p>
+      ${tip('⚠️', 'A red box appears at the top', `It lists days with no times and days with no check-out. A day you should have attended counts as 0h until you fix it.`)}
+      ${tip('👆', 'Tap the day in the red box', 'The day opens. Empty times show <b>Tap to set</b>.')}
+      ${tip('🕘', 'Tap “Tap to set” and pick the time', 'Use the time you did the fingerprint for Check-in and Check-out, then tap <b>Save</b>.')}
+      ${tip('🏖️', 'Didn’t attend that day?', 'Choose <b>Holiday</b> or <b>Half day</b> at the top of the day instead.')}
+      ${tip('📅', 'Any other day', 'Open the <b>Days</b> tab at the bottom and tap the day, or tap <b>+ Add day</b>.')}`
   }, {
     html: () => `<img class="welcome-icon" src="icon-192.png" alt="">
       <div class="title center">You're all set!</div>
@@ -1425,6 +1465,7 @@ function updateSetupNext() {
 function openSetup() { setupStep = 0; renderSetup(); dlgSetup.showModal(); }
 function finishSetup() {
   state.settings.setupDone = true;
+  state.settings.guideSeen = GUIDE_ID;
   state.settings.seenNews = NEWS_ID; // the guide already covers what's new
   save(); dlgSetup.close(); render();
   toast(S().layout === 'simple' ? 'All set — at the fingerprint, tap “Check in”' : 'All set — at the fingerprint, tap “Check in now”');
@@ -1465,10 +1506,10 @@ document.addEventListener('click', e => {
 
 applyLayout();
 render();
-// brand-new on this device (or reloaded halfway through the guide): step-by-step guide
-const newUser = !S().setupDone && (firstRun || !Object.keys(state.days).length);
-if (newUser) openSetup();
-else if ((S().seenNews || 0) < NEWS_ID) openNews();      // existing users: what changed
+// The app starts with the step-by-step guide until it has been finished or skipped once
+// (new users, and existing users once after GUIDE_ID changes); after that, "What's new" when there is news.
+if ((S().guideSeen || 0) < GUIDE_ID) openSetup();
+else if ((S().seenNews || 0) < NEWS_ID) openNews();
 setInterval(() => { if (!document.hidden && !dlgEdit.open) render(); }, 20000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
