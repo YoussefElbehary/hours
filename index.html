@@ -259,6 +259,8 @@ body.simple .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
 .s-tiles .ok b{color:var(--good)}
 .s-tiles .cap b{color:var(--warn)}
 .s-note{text-align:center;font-size:13.5px;color:var(--muted);margin-top:10px}
+.s-alert{margin-top:14px;padding:12px 14px;border-radius:16px;background:var(--bad-soft);border:1.5px solid var(--bad);font-size:14.5px;line-height:1.45}
+.s-alert b{color:var(--bad)}
 .sum-box{display:block;width:100%;text-align:left;background:var(--card);border-radius:18px;padding:14px 16px;margin-top:14px}
 .sum-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .sum-row span{color:var(--muted);font-size:14.5px}
@@ -380,6 +382,18 @@ body.simple .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
       <div id="stepsBody"></div>
     </details>
 
+    <p class="group-title" id="outReminderTitle">Check-out reminder</p>
+    <div class="group">
+      <label class="field"><span>Remind me if I haven't checked out<br><small class="muted">Runs “Hours Check-in” when you check in and “Hours Check-out” when you check out, on any day</small></span><input type="checkbox" id="setOutShortcut"></label>
+      <label class="field"><span>Reminder time</span><input type="time" id="setOutRemindAt"></label>
+      <button class="field btn" id="btnTestOutShortcut">Test “Hours Check-out” now</button>
+    </div>
+    <p class="group-note" id="outReminderNote"></p>
+    <details class="steps" id="outSteps">
+      <summary>How to set up the check-out reminder (one time)</summary>
+      <div id="outStepsBody"></div>
+    </details>
+
     <p class="group-title">Display</p>
     <div class="group">
       <label class="field"><span>Layout</span>
@@ -424,30 +438,18 @@ body.simple .toast{bottom:calc(90px + env(safe-area-inset-bottom))}
   <div class="sheet news">
     <div class="sheet-head"><span style="min-width:64px"></span><h2>What's new</h2><button class="done" data-close>Done</button></div>
 
-    <h3>✨ A simpler look</h3>
-    <p>Today is now one ring and one big <b>Check in / Check out</b> button. Your days are in the <b>Days</b> tab at the bottom. Prefer the old screen? Settings → <b>Layout</b> → <b>Classic</b>.</p>
+    <h3>🔔 Check-out reminder at 7:00 PM</h3>
+    <p>Checked in but forgot to check out? At 7:00 PM your iPhone reminds you to do the check-out fingerprint. It stays quiet on days you already checked out or took off. The app also shows a red warning after 7:00 PM.</p>
+    <button class="secondary" id="newsOutSetup">Set up the 7:00 PM reminder</button>
 
-    <h3>1 · Choose your contract</h3>
-    <p>How many hours a week does your contract require? Your weekly and period targets now follow it.</p>
-    <div class="group">
-      <div class="seg contract" data-picker="contract"></div>
-    </div>
-    <p style="margin-top:12px">Then tap <b>your</b> attendance days:</p>
-    <div class="group"><div class="days" data-picker="days"></div></div>
-    <p class="group-note" data-picker="note"></p>
-
-    <h3>2 · Extra days, same rules</h3>
-    <p>Coming in on another day still adds positive hours, and now follows the same rules: check in by 12:00 PM, stay at least 4h, 8:00 AM–7:00 PM.</p>
-
-    <h3>3 · “This week”</h3>
-    <p>See your hours this week (Saturday–Friday) against your contract, right under the button.</p>
+    <h3>✏️ Fixing a missed day is easier</h3>
+    <p>Tap a day in the red box at the top. Empty times now show a big <b>Tap to set</b> box.</p>
 
     <h3>❓ Help any time</h3>
     <p>Tap the <b>?</b> at the top of the screen for a short step-by-step guide to the app.</p>
 
     <button class="primary" data-close>Got it</button>
     <button class="secondary" id="newsGuide">Show me how to use it (step by step)</button>
-    <p class="group-note" style="text-align:center;margin-top:10px">You can change this any time in Settings ⚙️.</p>
   </div>
 </dialog>
 
@@ -474,16 +476,21 @@ const DEFAULTS = {
   clock24: false,
   shortcutOn: false,  // run the "Hours Check-in" iPhone shortcut on check-in (feeds the 11:30 reminder)
   remindAt: 690,      // reminder time (11:30)
+  outShortcutOn: false, // 7:00 PM check-out reminder: run the shortcuts on check-in and check-out (any day)
+  outRemindAt: 1140,  // check-out reminder time (19:00)
   layout: 'simple',   // 'simple' (ring + one big button + tabs, default) or 'classic' (everything on one page)
   seenNews: 0,        // last "What's new" shown
   setupDone: false,   // first-time setup guide finished or skipped
   guideSeen: 0        // last version of the step-by-step guide finished or skipped
 };
-const NEWS_ID = 2;    // bump to show the "What's new" sheet again after an update
+const NEWS_ID = 3;    // bump to show the "What's new" sheet again after an update
 const GUIDE_ID = 1;   // bump to open the step-by-step guide once more for everyone when the app starts
-const APP_VERSION = 8; // shown in Settings; keep in step with CACHE in sw.js
-const SHORTCUT_NAME = 'Hours Check-in';
+const APP_VERSION = 9; // shown in Settings; keep in step with CACHE in sw.js
+const SHORTCUT_NAME = 'Hours Check-in';           // saves today's date to SHORTCUT_FILE
 const SHORTCUT_FILE = 'hours-checkin.txt';
+const OUT_SHORTCUT_NAME = 'Hours Check-out';      // saves today's date to OUT_SHORTCUT_FILE and SHORTCUT_FILE
+const OUT_SHORTCUT_FILE = 'hours-checkout.txt';
+const OUT_REMINDER_NAME = 'Hours Checkout Reminder'; // 7 PM: notify if checked in today but not checked out
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
@@ -740,7 +747,7 @@ function renderToday() {
     const pills = [];
     if (a.late) pills.push(`<span class="pill bad">Checked in after ${fmtClock(st.latest)}</span>`);
     if (a.inRaw < st.earliest) pills.push(`<span class="pill">Counted from ${fmtClock(st.earliest)}</span>`);
-    if (now >= st.latestOut) pills.push(`<span class="pill warn">Counting stopped at ${fmtClock(st.latestOut)}</span>`);
+    if (now >= st.latestOut) pills.push(`<span class="pill bad">⏰ Past ${fmtClock(st.latestOut)} — do the check-out fingerprint now</span>`);
     let progress = '';
     if (a.workday) {
       const pct = Math.min(100, a.total / a.required * 100);
@@ -975,10 +982,11 @@ function renderTodaySimple() {
     }
     const flags = [];
     if (a.late) flags.push(`<span class="bad-t">late check-in</span>`);
-    if (now >= st.latestOut) flags.push(`<span class="warn-t">counting stopped at ${fmtClock(st.latestOut)}</span>`);
+    const pastOut = now >= st.latestOut;
     const frac = a.workday ? a.total / a.required : minNeed ? a.worked / minNeed : 1;
     el.innerHTML = ring(frac, fmtDur(a.workday ? a.total : a.worked), a.workday ? `of ${fmtDur(a.required)} today` : `extra · ${fmtDur(minNeed)} minimum`)
       + `<div class="s-status">At work since <b>${fmtClock(a.inR)}</b>${a.credit ? ` · incl. ${fmtDur(a.credit)} half-day` : ''}${flags.length ? ' · ' + flags.join(' · ') : ''}</div>
+      ${pastOut ? `<div class="s-alert">⏰ <b>It's past ${fmtClock(st.latestOut)} and you haven't checked out.</b> Do the check-out fingerprint now, then tap Check out. It counts as ${fmtClock(st.latestOut)}.</div>` : ''}
       <button class="big-btn" data-act="checkout">Check out<small>counts as ${fmtClock(clampOut(now))}</small></button>
       ${tiles.length ? `<div class="s-tiles"${tiles.length === 1 ? ' style="grid-template-columns:1fr"' : ''}>${tiles.join('')}</div>` : ''}
       ${note ? `<div class="s-note">${note}</div>` : ''}
@@ -1046,7 +1054,7 @@ function checkIn() {
   state.days[tk] = { ...rec, in: toHHMM(now) };
   save(); render();
   toast(`Checked in ${fmtClock(now)} → counts as ${fmtClock(clampIn(now))}`);
-  maybeRunShortcut(tk);
+  syncShortcuts(tk, 'in');
 }
 function checkOut() {
   const st = S(), tk = todayKey(), rec = state.days[tk];
@@ -1057,25 +1065,34 @@ function checkOut() {
   rec.out = toHHMM(now);
   save(); render();
   toast(`Checked out · ${fmtDur(a.total)} counted (${fmtDiff(a.diff)})`);
+  syncShortcuts(tk, 'out');
 }
 function markToday(type) {
   state.days[todayKey()] = { type };
   save(); render();
   toast(type === 'leave' ? `Holiday — counts as ${fmtDur(S().target)}` : `Half day — ${fmtDur(halfCredit())} credited`);
-  maybeRunShortcut(todayKey());
+  syncShortcuts(todayKey(), 'off');
 }
 
-// 11:30 reminder: iPhone web apps can't schedule notifications, so an iOS Shortcuts automation does it.
-// On check-in (attendance day, before the reminder time) we run the "Hours Check-in" shortcut, which
-// writes today's date to a file; the automation only notifies if that file doesn't have today's date.
+// Reminders: iPhone web apps can't schedule notifications, so iOS Shortcuts automations do it.
+// The app runs a small shortcut that writes today's date to a file; the automations read the files.
+//  · "Hours Check-in"  → hours-checkin.txt                       (you checked in / have a day off)
+//  · "Hours Check-out" → hours-checkout.txt and hours-checkin.txt (you're done for today)
+//  · 11:30 automation: notify unless hours-checkin.txt has today's date
+//  · 7:00 PM automation: notify if hours-checkin.txt has today's date but hours-checkout.txt doesn't
 let openUrl = url => { location.href = url; };
-function runCheckinShortcut() {
-  openUrl('shortcuts://run-shortcut?name=' + encodeURIComponent(SHORTCUT_NAME));
-}
-function maybeRunShortcut(k) {
-  const st = S();
-  if (!st.shortcutOn || k !== todayKey() || isWeekend(k) || nowMin() >= st.remindAt) return;
-  runCheckinShortcut();
+function runShortcut(name) { openUrl('shortcuts://run-shortcut?name=' + encodeURIComponent(name)); }
+function runCheckinShortcut() { runShortcut(SHORTCUT_NAME); }
+// kind: 'in' (checked in), 'out' (checked out), 'off' (holiday / half day)
+function syncShortcuts(k, kind) {
+  const st = S(), now = nowMin();
+  if (k !== todayKey()) return;
+  const for1130 = st.shortcutOn && !isWeekend(k) && now < st.remindAt;
+  const for7pm = st.outShortcutOn && now < st.outRemindAt;
+  if (kind === 'in') { if (for1130 || for7pm) runShortcut(SHORTCUT_NAME); }
+  else if (kind === 'out') { if (for7pm) runShortcut(OUT_SHORTCUT_NAME); }
+  else if (for7pm) runShortcut(OUT_SHORTCUT_NAME); // day off: no reminder at 11:30 or 7 PM
+  else if (for1130) runShortcut(SHORTCUT_NAME);
 }
 
 /* ---------- edit dialog ---------- */
@@ -1180,7 +1197,9 @@ form.addEventListener('submit', e => {
   save(); dlgEdit.close();
   for (let off = 0; off > -36; off--) { const p = periodByOffset(off); if (date >= p.start && date <= p.end) { viewOffset = off; break; } }
   render(); toast('Saved');
-  if (rec.in || rec.type) maybeRunShortcut(date);
+  if (rec.type) syncShortcuts(date, 'off');
+  else if (rec.out) syncShortcuts(date, 'out');
+  else if (rec.in) syncShortcuts(date, 'in');
 });
 $('#btnDelete').addEventListener('click', () => {
   if (!editingKey) return;
@@ -1206,6 +1225,28 @@ function fillSettings() {
   $('#setLayout').value = st.layout === 'simple' ? 'simple' : 'classic';
   $('#setShortcut').checked = st.shortcutOn;
   $('#setRemindAt').value = toHHMM(st.remindAt);
+  $('#setOutShortcut').checked = st.outShortcutOn;
+  $('#setOutRemindAt').value = toHHMM(st.outRemindAt);
+  const outTime = fmtClock(st.outRemindAt);
+  $('#outReminderNote').textContent = `At ${outTime} every day, your iPhone checks whether you checked in today but haven't checked out, and only then reminds you to do the check-out fingerprint. Days off and days you already checked out stay quiet.`;
+  $('#outStepsBody').innerHTML = `
+    <h4>1 · Add the two shortcuts</h4>
+    <ol>
+      <li>Open the files <b>${OUT_SHORTCUT_NAME}.shortcut</b> and <b>${OUT_REMINDER_NAME}.shortcut</b> on your iPhone and tap <b>Add Shortcut</b> for each.</li>
+      <li>Keep the names exactly <code>${OUT_SHORTCUT_NAME}</code> and <code>${OUT_REMINDER_NAME}</code>.</li>
+    </ol>
+    <h4>2 · The ${outTime} automation</h4>
+    <ol>
+      <li>Shortcuts → <b>Automation</b> tab → <b>+</b> → <b>Time of Day</b>.</li>
+      <li>Time <b>${outTime}</b>, Repeat <b>Daily</b>, choose <b>Run Immediately</b> and turn off <b>Notify When Run</b> → <b>Next</b>.</li>
+      <li>Pick the shortcut <b>${OUT_REMINDER_NAME}</b> → <b>Done</b>.</li>
+    </ol>
+    <h4>3 · Switch it on here</h4>
+    <ol>
+      <li>Turn on <b>Remind me if I haven't checked out</b> above.</li>
+      <li>Tap <b>Test “${OUT_SHORTCUT_NAME}” now</b> and choose <b>Always Allow</b> for whatever iOS asks. Come back with <b>◀ Hours</b> at the top-left.</li>
+    </ol>
+    <p>Uses the same files as the 11:30 reminder (<code>${SHORTCUT_FILE}</code> and <code>${OUT_SHORTCUT_FILE}</code> in the <b>Shortcuts</b> folder of iCloud Drive). From now on the app opens Shortcuts for a second when you check in and when you check out — that's how your iPhone knows. If you change the time here, change the automation's time too.</p>`;
   refreshPickers();
   const short = m => fmtClock(m).replace(/ [AP]M/, '');
   $('#inRoundNote').textContent = `Up: ${[577, 659, 661].map(m => `${short(m)}→${short(roundIn(m))}`).join(', ')}`;
@@ -1268,6 +1309,8 @@ dlgSettings.addEventListener('change', e => {
   else if (t.id === 'setLayout') { st.layout = t.value === 'simple' ? 'simple' : 'classic'; save(); applyLayout(); }
   else if (t.id === 'setShortcut') st.shortcutOn = t.checked;
   else if (t.id === 'setRemindAt' && t.value) st.remindAt = toMin(t.value);
+  else if (t.id === 'setOutShortcut') st.outShortcutOn = t.checked;
+  else if (t.id === 'setOutRemindAt' && t.value) st.outRemindAt = toMin(t.value);
   else return;
   save(); fillSettings(); render();
 });
@@ -1337,6 +1380,7 @@ $('#btnExport').addEventListener('click', async () => {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 });
 $('#btnTestShortcut').addEventListener('click', runCheckinShortcut);
+$('#btnTestOutShortcut').addEventListener('click', () => runShortcut(OUT_SHORTCUT_NAME));
 $('#btnImport').addEventListener('click', () => $('#fileImport').click());
 $('#fileImport').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -1370,6 +1414,13 @@ function markNewsSeen() {
 dlgNews.addEventListener('close', markNewsSeen);
 $('#btnNews').addEventListener('click', () => { dlgSettings.close(); openNews(); });
 $('#newsGuide').addEventListener('click', () => { markNewsSeen(); dlgNews.close(); openSetup(); });
+// jump to Settings → Check-out reminder, with the setup steps open
+function openOutReminderSetup() {
+  fillSettings(); dlgSettings.showModal();
+  $('#outSteps').open = true;
+  $('#outReminderTitle').scrollIntoView({ block: 'start' });
+}
+$('#newsOutSetup').addEventListener('click', () => { markNewsSeen(); dlgNews.close(); openOutReminderSetup(); });
 
 /* ---------- first-time setup guide ---------- */
 const dlgSetup = $('#dlgSetup');
@@ -1438,7 +1489,7 @@ function setupSteps() {
       <div class="title center">You're all set!</div>
       <p class="lead center">Your contract: <b>${fmtDur(S().workdays.length * st.target)} a week</b> on <b>${daysText()}</b>.</p>
       ${tip('💾', 'Back up once a month', 'Settings ⚙️ → Export backup. Your data lives only on this phone.')}
-      ${tip('🔔', 'Optional: 11:30 reminder', 'Get notified if you haven’t checked in — Settings ⚙️ → Check-in reminder.')}
+      ${tip('🔔', 'Optional: reminders', `At ${fmtClock(st.remindAt)} if you haven’t checked in, and at ${fmtClock(st.outRemindAt)} if you haven’t checked out — Settings ⚙️ → Check-in reminder / Check-out reminder.`)}
       ${tip('❓', 'See this guide again', 'Tap the <b>?</b> at the top of the screen.')}`,
     next: 'Start using Hours'
   });
